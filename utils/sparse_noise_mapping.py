@@ -25,9 +25,13 @@ os_name = platform.system()
 def default_stimpath():
 
     if os_name == 'Linux':
-        return '/home/dylan/Fast2/repdrift/sparse_noise_sequence_v10.npy'
+        usepath = '/home/dylan/Fast2/repdrift/sparse_noise_sequence_v11.npy'
+        print('Analyzing sparse noise using {}'.format(usepath))
+        return usepath
     elif os_name == 'Windows':
-        return r'C:\Users\lindsey_washiashi\Desktop\Lindsey_local\sparse_noise_sequence_v10.npy'
+        usepath = r'C:\Users\lindsey_washiashi\Desktop\Lindsey_local\sparse_noise_sequence_v11.npy'
+        print('Analyzing sparse noise using {}'.format(usepath))
+        return usepath
 
 
 def get_activity(data):

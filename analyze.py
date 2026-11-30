@@ -122,14 +122,14 @@ def main(session_dir, skip_existing=False, n_shuffles=1000, activity_source=DEFA
     if failed:
         print('\nFailed (left out of the summary): {}'.format(', '.join(failed)))
 
-    print('\n=== summary PDF')
-    make_summary_doc(
-        os.path.join(session_dir, 'cell_summary.pdf'),
-        gratings_path=outputs.get('gratings'),
-        movie_paths=[outputs[m] for m in MOVIES if m in outputs],
-        sparse_noise_path=outputs.get('sparse_noise'),
-        title=os.path.basename(session_dir),
-    )
+    # print('\n=== summary PDF')
+    # make_summary_doc(
+    #     os.path.join(session_dir, 'cell_summary.pdf'),
+    #     gratings_path=outputs.get('gratings'),
+    #     movie_paths=[outputs[m] for m in MOVIES if m in outputs],
+    #     sparse_noise_path=outputs.get('sparse_noise'),
+    #     title=os.path.basename(session_dir),
+    # )
 
 
 if __name__ == '__main__':
@@ -141,7 +141,7 @@ if __name__ == '__main__':
     parser.add_argument('--n_shuffles', type=int, default=1000)
     parser.add_argument('--activity', choices=SOURCES, default=DEFAULT_SOURCE,
                         help='omsi_prob: OMSI spike probability; omsi_train: OMSI spike train; s2p: suite2p spks')
-    parser.add_argument('--stimpath', default=None,
+    parser.add_argument('--stimpath', default='/home/dylan/Fast2/repdrift/sparse_noise_sequence_v11.npy',
                         help='Sparse noise stimulus .npy')
     args = parser.parse_args()
 
