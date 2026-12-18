@@ -1,6 +1,18 @@
+"""
+behavior tracking for representational drift project
 
+eye tracking written 2021
+whisker motion energy written nov-dec 2026
+
+DMM
+"""
 
 import os
+import sys
+import glob
+import json
+import argparse
+import cv2
 import numpy as np
 import tifffile
 import matplotlib.patches as mpatches
@@ -9,121 +21,12 @@ from matplotlib.backends.backend_pdf import PdfPages
 from tqdm import tqdm
 import matplotlib.pyplot as plt
 import scipy.stats
+from matplotlib.widgets import PolygonSelector
+from matplotlib.path import Path as MplPath
 
-
-import OMSI
-import oasis
-
-
-def load_twop(suite2p_dir, neu_correction=0.7, use_omsi=True):
-
-    F_path = os.path.join(suite2p_dir, 'F.npy')
-    Fneu_path = os.path.join(suite2p_dir, 'Fneu.npy')
-    iscell_path = os.path.join(suite2p_dir, 'iscell.npy')
-    spikes_path = os.path.join(suite2p_dir, 'spks.npy')
-
-    F = np.load(F_path, allow_pickle=True)
-    Fneu = np.load(Fneu_path, allow_pickle=True)
-    iscell = np.load(iscell_path, allow_pickle=True)
-    spks = np.load(spikes_path, allow_pickle=True)
-
-
-    usecells = iscell[:, 0] == 1
-
-    F = F[usecells, :]
-    Fneu = Fneu[usecells, :]
-    s2p_spks = spks[usecells, :]
-    nCells = np.size(F, 0)
-    lenT = np.size(F, 1)
-
-    norm_F = np.zeros([nCells, lenT])
-    raw_dFF = np.zeros([nCells, lenT])
-    norm_dFF = np.zeros([nCells, lenT])
-    norm_F0 = np.zeros(nCells)
-    raw_F0 = np.zeros(nCells)
-    denoised_dFF = np.zeros([nCells, lenT])
-
-    for c in range(nCells):
-
-        F_cell = F[c, :].copy()
-        F_cell_neu = Fneu[c, :].copy()
-
-        _lo, _hi = np.nanpercentile(F_cell, [1, 99])
-        _counts, _edges = np.histogram(F_cell, bins=300, range=(_lo, _hi))
-        _pk = np.argmax(_counts)
-        _f0_raw = 0.5 * (_edges[_pk] + _edges[_pk + 1])
-
-        _raw_dFF = (F_cell - _f0_raw) / _f0_raw
-
-        _normF = F_cell - neu_correction * F_cell_neu + neu_correction * np.nanmean(F_cell_neu)
-
-        _lo_n, _hi_n = np.nanpercentile(_normF, [1, 99])
-        _counts_n, _edges_n = np.histogram(_normF, bins=300, range=(_lo_n, _hi_n))
-        _pk_n = np.argmax(_counts_n)
-        _f0_norm = 0.5 * (_edges_n[_pk_n] + _edges_n[_pk_n + 1])
-
-        norm_dFF[c, :] = (_normF - _f0_norm) / _f0_norm
-
-    if use_omsi:
-        omsi_results = OMSI.deconv(F=F, Fneu=Fneu, hz=30.0)
-        spike_times = omsi_results['spike_times']
-        spike_train = omsi_results['spike_train']
-
-    elif not use_omsi:
-        spike_train = np.zeros([nCells, lenT])
-        for c in range(nCells):
-            g = oasis.functions.estimate_time_constant(norm_dFF[c, :].copy(), 1)
-            denoised_dFF[c, :], spike_train[c, :] = oasis.oasisAR1(norm_dFF[c, :].copy(), g)
-            spike_times = None
-
-    twop_dict = {
-        'F': F,
-        'Fneu': Fneu,
-        'iscell': iscell,
-        's2p_spks': s2p_spks,
-        'norm_dFF': norm_dFF,
-        'raw_dFF': raw_dFF,
-        'denoised_dFF': denoised_dFF,
-        'spike_times': spike_times,
-        'spike_train': spike_train
-    }
-
-    return twop_dict
-
-
-def load_stimulus_info(stim_type=1):
-
-    if stim_type == 1:
-        stim_info = {
-            'stim_name': 'natural_movie_one',
-            'stim_path': '/allen/programs/braintv/workgroups/nc-ophys/visual_behavior/visual_behavior_stimuli/natural_movie_one.tif',
-            'stim_n_frames': 900,
-            'stim_fps': 30.0
-        }
-    elif stim_type == 2:
-        stim_info = {
-            'stim_name': 'natural_movie_two',
-            'stim_path': '/allen/programs/braintv/workgroups/nc-ophys/visual_behavior/visual_behavior_stimuli/natural_movie_two.tif',
-            'stim_n_frames': 900,
-            'stim_fps': 30.0
-        }
-    elif stim_type == 3:
-        stim_info = {
-            'stim_name': 'natural_movie_three',
-            'stim_path': '/allen/programs/braintv/workgroups/nc-ophys/visual_behavior/visual_behavior_stimuli/natural_movie_three.tif',
-            'stim_n_frames': 3600,
-            'stim_fps': 30.0
-        }
-
-
-    stim_stack = tifffile.imread(stim_info['stim_path'])
-
-    stimT = np.arange(0, stim_info['stim_n_frames']) / stim_info['stim_fps']
-
-    stim_info['stim_stack'] = stim_stack
-    stim_info['stimT'] = stimT
-
-    return stim_info
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'utils'))
+from files import write_h5
+from gui_funcs import select_directory
 
 
 def open_dlc_h5(dlc_path, h5key=None):
@@ -547,8 +450,315 @@ def track_pupil(rec_dir, eye_dlc_h5):
     return xyl, ellipse_dict
 
 
-def main():
+def find_eyecam_files(dirpath):
 
-    
+    videos = glob.glob(os.path.join(dirpath, 'eyecam_*.mp4'))
+    if len(videos) == 0:
+        raise FileNotFoundError('No eyecam_*.mp4 in {}'.format(dirpath))
+    video_path = max(videos, key=os.path.getmtime)
+    if len(videos) > 1:
+        print(' !!  {} eyecam videos in {}, using the most recent: {}'.format(
+            len(videos), dirpath, os.path.basename(video_path)))
+
+    base = os.path.splitext(video_path)[0]
+    paths = {
+        'video': video_path,
+        'timestamps': base + '_timestamps.csv',
+        'settings': base + '_settings.json',
+    }
+    for k, p in paths.items():
+        if not os.path.isfile(p):
+            raise FileNotFoundError('Missing eyecam {} file: {}'.format(k, p))
+
+    return paths
+
+
+def load_eyecam_timing(paths):
+
+    with open(paths['settings'], 'r') as f:
+        settings = json.load(f)
+    fps = settings['fps']
+
+    ts = pd.read_csv(paths['timestamps'])
+    n_saved = len(ts)
+    if settings.get('n_frames') is not None and settings['n_frames'] != n_saved:
+        print(' !!  settings says n_frames={} but timestamps has {} rows.'.format(
+            settings['n_frames'], n_saved))
+
+    cam_t = ts['cam_time_s'].values
+    host_t = ts['host_time_s'].values
+
+    dt = np.diff(cam_t)
+    med_dt = np.median(dt)
+    if np.abs(med_dt * fps - 1) > 0.01:
+        print(' !!  median frame interval {:.5f} s does not match fps={:.4f} from settings.'.format(
+            med_dt, fps))
+        
+    steps = np.maximum(1, np.round(dt * fps).astype(int))
+    frame_idx = np.concatenate([[0], np.cumsum(steps)])
+    n_full = int(frame_idx[-1]) + 1
+
+    valid = np.zeros(n_full, dtype=bool)
+    valid[frame_idx] = True
+
+    full_idx = np.arange(n_full)
+    timing = {
+        'fps': float(fps),
+        'n_saved': int(n_saved),
+        'n_full': n_full,
+        'n_dropped': int(n_full - n_saved),
+        'frame_idx': frame_idx,
+        'valid': valid, # false where frames dropped
+        'cam_time_s': np.interp(full_idx, frame_idx, cam_t),
+        'host_time_s': np.interp(full_idx, frame_idx, host_t),  # relative to trigger
+        # 1 for frames right after a gap, so a frame-to-frame diff there would span more than one frame
+        'gap_before': np.concatenate([[False], steps > 1]),
+    }
+
+    print('  {} saved frames, {} dropped ({:.1f}%) by camera clock; settings reported {} by frame ID.'.format(
+        n_saved, timing['n_dropped'], 100 * timing['n_dropped'] / n_full, settings.get('n_dropped')))
+
+    return timing, settings
+
+
+def fill_dropped(arr, timing):
+    arr = np.asarray(arr, dtype=float)
+    out = np.full((timing['n_full'],) + arr.shape[1:], np.nan)
+    out[timing['frame_idx']] = arr
+    return out
+
+
+def track_pupil_wrapper(dirpath, paths=None, timing=None):
+
+    if paths is None:
+        paths = find_eyecam_files(dirpath)
+    if timing is None:
+        timing, _ = load_eyecam_timing(paths)
+
+    vid_base = os.path.splitext(os.path.basename(paths['video']))[0]
+    dlc_files = glob.glob(os.path.join(dirpath, vid_base + '*DLC*.h5'))
+    if len(dlc_files) == 0:
+        raise FileNotFoundError('No DeepLabCut .h5 for {} in {}'.format(vid_base, dirpath))
+    eye_dlc_h5 = max(dlc_files, key=os.path.getmtime)
+
+    xyl, ellipse_dict = track_pupil(dirpath, eye_dlc_h5)
+
+    if len(xyl) != timing['n_saved']:
+        raise ValueError('DLC tracked {} frames but the timestamps have {}.'.format(
+            len(xyl), timing['n_saved']))
+
+    pupil_dict = {}
+    for k, v in ellipse_dict.items():
+        if isinstance(v, np.ndarray) and v.ndim >= 1 and v.shape[0] == timing['n_saved']:
+            pupil_dict[k] = fill_dropped(v, timing)
+        else:
+            pupil_dict[k] = v
+
+    pupil_dict['dlc_points'] = {
+        col: fill_dropped(xyl[col].values, timing) for col in xyl.columns
+    }
+    pupil_dict['dlc_path'] = eye_dlc_h5
+
+    return pupil_dict
+
+
+def draw_roi(frame, title='Click around whisker pad, then hit enter'):
+
+    fig, ax = plt.subplots(figsize=(10, 8))
+    ax.imshow(frame, cmap='gray')
+    ax.set_title(title)
+    ax.axis('off')
+    verts = []
+    def onselect(v):
+        verts[:] = v
+    selector = PolygonSelector(ax, onselect, useblit=True)
+    def onkey(event):
+        if event.key == 'enter' and len(verts) >= 3:
+            plt.close(fig)
+    fig.canvas.mpl_connect('key_press_event', onkey)
+    plt.show()
+
+    if len(verts) < 3:
+        raise RuntimeError('No ROI was drawn.')
+
+    verts = np.array(verts)
+    yy, xx = np.mgrid[:frame.shape[0], :frame.shape[1]]
+    mask = MplPath(verts).contains_points(np.c_[xx.ravel(), yy.ravel()]).reshape(frame.shape)
+    del selector
+
+    return verts, mask
+
+
+def read_video_blocks(video_path, block_size=500):
+    cap = cv2.VideoCapture(video_path)
+    if not cap.isOpened():
+        raise IOError('Could not open {}'.format(video_path))
+
+    try:
+        while True:
+            block = []
+            for _ in range(block_size):
+                ret, frame = cap.read()
+                if not ret:
+                    break
+                block.append(frame[:, :, 0] if frame.ndim == 3 else frame)
+            if len(block) == 0:
+                break
+            yield np.stack(block)
+            if len(block) < block_size:
+                break
+    finally:
+        cap.release()
+
+
+def read_first_frame(video_path):
+
+    cap = cv2.VideoCapture(video_path)
+    ret, frame = cap.read()
+    cap.release()
+    if not ret:
+        raise IOError('Could not read a frame from {}'.format(video_path))
+
+    return frame[:, :, 0] if frame.ndim == 3 else frame
+
+
+def whisker_energy(dirpath, paths=None, timing=None, n_svd=50, sbin=4, block_size=500):
+    if paths is None:
+        paths = find_eyecam_files(dirpath)
+    if timing is None:
+        timing, _ = load_eyecam_timing(paths)
+
+    first = read_first_frame(paths['video'])
+    verts, mask = draw_roi(first, title='{}: click around the whisker pad, press Enter when done'.format(
+        os.path.basename(os.path.normpath(dirpath))))
+
+    ys, xs = np.where(mask)
+    y0, x0 = ys.min(), xs.min()
+    h = (ys.max() + 1 - y0) // sbin * sbin
+    w = (xs.max() + 1 - x0) // sbin * sbin
+    crop_mask = mask[y0:y0+h, x0:x0+w]
+    bin_mask = crop_mask.reshape(h//sbin, sbin, w//sbin, sbin).mean(axis=(1, 3)) > 0.5
+    n_px = int(bin_mask.sum())
+
+    n_saved = timing['n_saved']
+    energy = np.full(n_saved, np.nan)
+    motion = np.zeros((n_saved, n_px), dtype=np.float32)
+
+    prev = None
+    i = 0
+    n_blocks = int(np.ceil(n_saved / block_size))
+    for block in tqdm(read_video_blocks(paths['video'], block_size), total=n_blocks):
+        crop = block[:, y0:y0+h, x0:x0+w].astype(np.int16)
+        n = crop.shape[0]
+        if i + n > n_saved:
+            raise ValueError(' !!! video has more frames than timestamp file... ({}).'.format(n_saved))
+
+        stack = crop if prev is None else np.concatenate([prev[None], crop])
+        d = np.abs(np.diff(stack, axis=0)).astype(np.float32)
+        start = i if prev is None else i - 1
+        out = slice(start + 1, i + n)
+
+        energy[out] = d[:, crop_mask].mean(axis=1)
+        d_bin = d.reshape(d.shape[0], h//sbin, sbin, w//sbin, sbin).mean(axis=(2, 4))
+        motion[out] = d_bin[:, bin_mask]
+
+        prev = crop[-1]
+        i += n
+
+    if i != n_saved:
+        raise ValueError(' ! video has {} frames but timestamps have {} sampls.'.format(i, n_saved))
+
+    bad = timing['gap_before'].copy()
+    bad[0] = True
+    energy[bad] = np.nan
+
+    # SVD of binned motion energy
+    good = ~bad
+    avg_motion = motion[good].mean(axis=0)
+    centered = motion[good] - avg_motion
+    cov = centered.T.astype(np.float64) @ centered
+    evals, evecs = np.linalg.eigh(cov)
+    order = np.argsort(evals)[::-1][:min(n_svd, n_px)]
+    evals = np.clip(evals[order], 0, None)
+    U = evecs[:, order].astype(np.float32) # (# pxls, # svd)
+
+    proj = np.full((n_saved, U.shape[1]), np.nan, dtype=np.float32)
+    proj[good] = centered @ U
+
+    masks = np.zeros((U.shape[1],) + bin_mask.shape, dtype=np.float32)
+    masks[:, bin_mask] = U.T
+    avg_img = np.zeros(bin_mask.shape, dtype=np.float32)
+    avg_img[bin_mask] = avg_motion
+
+    whisk_energy = {
+        'motion_energy': fill_dropped(energy, timing),
+        'motion_svd': fill_dropped(proj, timing),
+        'motion_masks': masks,
+        'singular_values': np.sqrt(evals),
+        'avg_motion': avg_img,
+        'roi_vertices': verts,
+        'roi_mask': mask,
+        'roi_bbox': np.array([x0, y0, w, h]),
+        'sbin': sbin,
+    }
+
+    return whisk_energy
+
+
+STIMULI = ['gratings', 'antelopes', 'meerkats', 'sparse_noise']
+
+
+def main(session_path):
+
+    session_path = os.path.abspath(session_path)
+
+    for stim in STIMULI:
+
+        dirpath = os.path.join(session_path, stim)
+        if not os.path.isdir(dirpath):
+            print(' !! {}: not found, skipping'.format(stim))
+            continue
+        print(' ...  {}'.format(stim))
+
+        paths = find_eyecam_files(dirpath)
+        timing, settings = load_eyecam_timing(paths)
+
+        whisk = whisker_energy(dirpath, paths=paths, timing=timing) # run first so user draws ROI right away
+
+        try:
+            pupil = track_pupil_wrapper(dirpath, paths=paths, timing=timing)
+        except FileNotFoundError as e:
+            print(' !!  Skipping pupil tracking: {}'.format(e))
+            pupil = None
+
+        out = {
+            'timestamps': {
+                'cam_time_s': timing['cam_time_s'],
+                'host_time_s': timing['host_time_s'],
+                'valid': timing['valid'],
+                'fps': timing['fps'],
+                'n_dropped': timing['n_dropped'],
+            },
+            'whisker': whisk,
+            'video_path': paths['video'],
+        }
+        if pupil is not None:
+            out['pupil'] = pupil
+
+        out_path = os.path.join(dirpath, 'behavior.h5')
+        write_h5(out_path, out)
+        print('  Saved {}'.format(out_path))
+
+
 if __name__ == '__main__':
-    main()
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--dir', default=None, help='Session directory')
+    args = parser.parse_args()
+
+    if args.dir is None:
+        session_path = select_directory('Select session directory')
+    else:
+        session_path = args.dir
+
+    main(session_path)

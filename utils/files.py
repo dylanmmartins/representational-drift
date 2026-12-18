@@ -4,7 +4,7 @@ representational_drift/utils/files.py
 
 File operations.
 
-DMM, October 2026
+DMM, modified October 2026
 """
 
 import os
@@ -38,7 +38,6 @@ def write_h5(filename, dic):
 
 
 def recursively_save_dict_contents_to_group(h5file, path, dic):
-    """ Recursively write dict or list items into an HDF5 group. """
 
     if isinstance(dic, dict):
         iterator = dic.items()
@@ -79,19 +78,6 @@ def recursively_load_dict_contents_from_group(h5file, path):
 
 
 def read_h5(filename, aslist=False):
-    """ Read an HDF5 file into a nested dict (or list if aslist=True).
-
-    Parameters
-    ----------
-    filename : str
-        Path to the HDF5 file.
-    aslist : bool
-        If True, convert the top-level dict to a list using integer keys as indices.
-
-    Returns
-    -------
-    out : dict or list
-    """
 
     with h5py.File(filename, 'r') as h5file:
         out = recursively_load_dict_contents_from_group(h5file, '/')
@@ -105,20 +91,6 @@ def read_h5(filename, aslist=False):
 
 
 def find(pattern, path, MR=False, retempty=False):
-    """ Recursively glob for files under `path` matching `pattern`.
-
-    Parameters
-    ----------
-    pattern : str
-        fnmatch-style pattern, e.g. '*sparsenoise.csv'.
-    path : str
-        Directory to search, including subdirectories.
-    MR : bool
-        If True, return only the most recently modified match (as a str).
-        Otherwise return a list of all matches.
-    retempty : bool
-        If True, return None instead of raising when nothing matches.
-    """
 
     result = []
     for root, _, files in os.walk(path):

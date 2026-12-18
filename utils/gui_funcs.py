@@ -2,8 +2,6 @@
 """
 fm2p/utils/gui_funcs.py
 
-GUI dialogs.
-
 DMM, March 2025
 """
 
