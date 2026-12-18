@@ -622,15 +622,21 @@ def read_first_frame(video_path):
     return frame[:, :, 0] if frame.ndim == 3 else frame
 
 
-def whisker_energy(dirpath, paths=None, timing=None, n_svd=50, sbin=4, block_size=500):
+def whisker_energy(dirpath, paths=None, timing=None, roi=None, n_svd=50, sbin=4, block_size=500):
+    
     if paths is None:
         paths = find_eyecam_files(dirpath)
     if timing is None:
         timing, _ = load_eyecam_timing(paths)
 
     first = read_first_frame(paths['video'])
-    verts, mask = draw_roi(first, title='{}: click around the whisker pad, press Enter when done'.format(
-        os.path.basename(os.path.normpath(dirpath))))
+    if roi is None:
+        roi = draw_roi(first, title='{}: click around the whisker pad, then hit Enter'.format(
+            os.path.basename(os.path.normpath(dirpath))))
+    verts, mask = roi
+    if mask.shape != first.shape:
+        raise ValueError(' ! ROI mask is {} but frames in {} are {}.'.format(
+            mask.shape, paths['video'], first.shape))
 
     ys, xs = np.where(mask)
     y0, x0 = ys.min(), xs.min()
@@ -711,6 +717,8 @@ STIMULI = ['gratings', 'antelopes', 'meerkats', 'sparse_noise']
 def main(session_path):
 
     session_path = os.path.abspath(session_path)
+    roi = None # reuse after it's drawn for the first time...
+    # assumed camera doesn't move between recordings
 
     for stim in STIMULI:
 
@@ -723,7 +731,10 @@ def main(session_path):
         paths = find_eyecam_files(dirpath)
         timing, settings = load_eyecam_timing(paths)
 
-        whisk = whisker_energy(dirpath, paths=paths, timing=timing) # run first so user draws ROI right away
+        if roi is None:
+            roi = draw_roi(read_first_frame(paths['video']),
+                           title='{} click around the whisker pad, then hit enter'.format(stim))
+        whisk = whisker_energy(dirpath, paths=paths, timing=timing, roi=roi)
 
         try:
             pupil = track_pupil_wrapper(dirpath, paths=paths, timing=timing)
